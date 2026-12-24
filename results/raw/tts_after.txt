@@ -1,0 +1,1 @@
+sessions=1 turns ok=1/1 errors=[] | server CPU 6.4% of a core (6.4%/session) rss 671 MB | first audio p50 3200 p95 3200 ms | delta gap p50 19.8 p99 22.1 max 32 ms | audio received 16.50 s

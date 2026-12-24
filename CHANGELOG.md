@@ -4,6 +4,25 @@ All notable changes to this fork of [huggingface/speech-to-speech](https://githu
 
 ---
 
+## [Unreleased]
+
+Measurements: [`results/README.md`](results/README.md).
+
+### Changed
+
+- **TTS audio streams through.** The `openai-remote` and `elevenlabs` handlers yield
+  audio as it arrives instead of buffering the whole clip. If the connection drops
+  mid-clip, the part already received is played.
+- **Silero VAD runs on ONNX Runtime** from a model bundled in the package; `torch.hub`
+  is no longer used, and the Docker image no longer needs `git` or a VAD download.
+
+### Fixed
+
+- **Chunk-edge artifacts in client audio.** 24 kHz ↔ 16 kHz conversion was done per
+  chunk with no shared history. It is now continuous, and cheaper.
+
+---
+
 ## [0.4.1] — 2026-06-17
 
 ### Changed

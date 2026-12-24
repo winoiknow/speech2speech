@@ -1,0 +1,1 @@
+sessions=1 turns ok=1/1 errors=[] | server CPU 5.4% of a core (5.4%/session) rss 671 MB | first audio p50 3199 p95 3199 ms | delta gap p50 20.0 p99 21.9 max 31 ms | audio received 17.02 s | barge-in: cancelled=True, audio deltas after cancel=0

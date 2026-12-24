@@ -142,7 +142,7 @@ three sentences (~45 words)       0.198      0.512      0.277    1.308   13.45
 |---|---|---|---|
 | 1 | `stream_batch_sentences` 3 → 1/2 | config | **wired** |
 | 2 | TTS engine = ElevenLabs if TTFB wins | config | wired (`TTS_SOURCE`) |
-| 3 | TTS **stream-through** (yield chunks as they arrive; today both handlers buffer the whole clip — `remote_openai_tts_handler.py:129-192`) | small code | deferred |
+| 3 | TTS **stream-through** (yield chunks as they arrive) | small code | **done**, see [results](../results/README.md) |
 | 4 | VAD `silence_duration_ms` 900 → 500–700 | config (AVA) | deferred |
 | 5 | Filler/backchannel ("let me check…") to mask LLM latency | small | deferred |
 | 6 | LLM backend speed (the 7–16 s elephant) — smaller/faster model or better serving | infra | out of s2s |

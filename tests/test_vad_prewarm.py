@@ -1,9 +1,8 @@
 """VAD pre-warm: load Silero once at startup, deepcopy per session.
 
-The per-connect pipeline build used to run ``torch.hub.load`` on the hot connect
-path (a multi-second spike, worst on the first connect). The factory now loads
-Silero once and hands each session an independent ``deepcopy``. These tests pin:
-  * the handler uses an injected model and skips ``torch.hub.load`` entirely;
+The factory loads Silero once and hands each session an independent ``deepcopy``,
+keeping the load off the hot connect path. These tests pin:
+  * the handler uses an injected model and never loads its own;
   * the factory's deepcopy/None plumbing;
   * the no-bleed property — concurrent copies keep independent VAD state — so
     multi-session can share the pre-warm without cross-talk.
@@ -12,13 +11,11 @@ Silero once and hands each session an independent ``deepcopy``. These tests pin:
 from queue import Queue
 from threading import Event as ThreadingEvent
 
-import pytest
-
 from speech_to_speech.pipeline.session_pipeline import HandlerFactory
 
 
 class _StubModel:
-    """Minimal stand-in for the Silero JIT model: VADIterator only calls
+    """Minimal stand-in for the Silero model: VADIterator only calls
     reset_states() at construction; the handler never calls it directly."""
 
     def __init__(self) -> None:
@@ -29,13 +26,13 @@ class _StubModel:
 
 
 def test_handler_uses_injected_model_without_loading(monkeypatch):
-    """An injected vad_model is used as-is; torch.hub.load is never called."""
+    """An injected vad_model is used as-is; no model is loaded."""
     from speech_to_speech.VAD import vad_handler as vh
 
     def _boom(*a, **k):  # would fire only if the inject path fell through to load
-        raise AssertionError("torch.hub.load must not run when vad_model is injected")
+        raise AssertionError("Silero must not load when vad_model is injected")
 
-    monkeypatch.setattr(vh.torch.hub, "load", _boom)
+    monkeypatch.setattr(vh, "SileroOnnxVAD", _boom)
 
     stub = _StubModel()
     handler = vh.VADHandler(
@@ -58,7 +55,7 @@ def test_vad_uses_injected_turn_detector(monkeypatch):
     def _no_load(*a, **k):
         raise AssertionError("Silero must not load when a vad_model is injected")
 
-    monkeypatch.setattr(vh.torch.hub, "load", _no_load)
+    monkeypatch.setattr(vh, "SileroOnnxVAD", _no_load)
 
     class _Detector:
         available = True
@@ -109,40 +106,13 @@ def test_new_vad_model_failsafe_on_deepcopy_error():
     assert f._new_vad_model() is None
 
 
-# ── No-bleed property against the real model (skipped if Silero unavailable) ──
-
-
-def _load_silero():
-    try:
-        import torch
-
-        torch.set_grad_enabled(False)
-        model, _ = torch.hub.load("snakers4/silero-vad", "silero_vad", trust_repo=True, skip_validation=True)
-        return torch, model
-    except Exception:
-        return None, None
-
-
-def test_deepcopies_do_not_bleed_state():
-    """Two deepcopied Silero instances keep independent RNN state: driving one
-    must not perturb the other. This is the safety guarantee that lets all
-    sessions deepcopy a single pre-warmed template."""
-    torch, template = _load_silero()
-    if template is None:
-        pytest.skip("Silero VAD not available in this environment")
+def test_prewarm_loads_the_bundled_model():
+    from speech_to_speech.VAD.silero_onnx import SileroOnnxVAD
 
     f = HandlerFactory.__new__(HandlerFactory)
-    f._vad_template = template
-    a = f._new_vad_model()
-    b = f._new_vad_model()
-
-    # Prime B once, snapshot its state, then hammer A and confirm B is untouched.
-    b(torch.randn(512) * 0.4, 16000)
-    b_state_before = b._state.clone()
-    for _ in range(15):
-        a(torch.randn(512) * 0.6, 16000)
-    assert torch.equal(b_state_before, b._state)
-
-    # Resetting A leaves B alone.
-    a.reset_states()
-    assert torch.equal(b_state_before, b._state)
+    f._vad_template = None
+    f.prewarm_vad()
+    a, b = f._new_vad_model(), f._new_vad_model()
+    assert isinstance(a, SileroOnnxVAD)
+    # Independence of the copies' state is covered in test_silero_onnx.py.
+    assert a is not b

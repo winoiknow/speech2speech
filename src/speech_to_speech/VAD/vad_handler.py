@@ -19,9 +19,14 @@ from speech_to_speech.pipeline.handler_types import VADIn, VADOut
 from speech_to_speech.pipeline.messages import VADAudio
 from speech_to_speech.pipeline.queue_types import TextEventItem
 from speech_to_speech.utils.utils import int2float
+from speech_to_speech.VAD.silero_onnx import SileroOnnxVAD
 from speech_to_speech.VAD.vad_iterator import VADIterator
 
 logger = logging.getLogger(__name__)
+
+# torch only holds small audio buffers here. Keep it single-threaded, as the old
+# torch.hub Silero loader did, so sessions don't each fan out over every core.
+torch.set_num_threads(1)
 
 VADInput: TypeAlias = bytes | tuple[bytes, RuntimeConfig] | tuple[bytes, bytes, RuntimeConfig]
 
@@ -83,19 +88,10 @@ class VADHandler(BaseHandler[VADIn, VADOut]):
         self.text_output_queue = text_output_queue
         self._last_turn_detection: dict | None = None
         # A pre-warmed Silero model (a per-session deepcopy made by the factory at
-        # connect) lets us skip torch.hub.load on the hot connect path. Each copy
-        # is independent — Silero rebinds its RNN state functionally per call, so
-        # concurrent sessions never bleed through it. Fall back to loading here if
-        # none was supplied (single-build / tests / pre-warm failure).
-        if vad_model is not None:
-            self.model = vad_model
-        else:
-            self.model, _ = torch.hub.load(
-                "snakers4/silero-vad",
-                "silero_vad",
-                trust_repo=True,
-                skip_validation=True,
-            )
+        # connect) skips the model load on the hot connect path. Each copy has its
+        # own state, so concurrent sessions never bleed through it. Fall back to
+        # loading here if none was supplied (tests / pre-warm failure).
+        self.model = vad_model if vad_model is not None else SileroOnnxVAD()
         self.iterator = VADIterator(
             self.model,
             threshold=thresh,

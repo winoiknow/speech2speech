@@ -6,27 +6,24 @@ from __future__ import annotations
 
 import audioop
 import logging
-from math import gcd
 from threading import Event
 from time import perf_counter
 from typing import Iterator
 
 import httpx
-import numpy as np
 from rich.console import Console
-from scipy.signal import resample_poly
 
 from speech_to_speech.baseHandler import BaseHandler
 from speech_to_speech.debug import DEBUG_MODE
 from speech_to_speech.pipeline.cancel_scope import CancelScope
 from speech_to_speech.pipeline.handler_types import TTSIn, TTSOut
 from speech_to_speech.pipeline.messages import AUDIO_RESPONSE_DONE, EndOfResponse, TTSInput
+from speech_to_speech.TTS.pcm_stream import PCMStreamChunker
 
 logger = logging.getLogger(__name__)
 console = Console()
 
 SAMPLE_RATE = 16000  # pipeline rate
-BYTES_PER_SAMPLE = 2  # int16
 CHUNK_SAMPLES = 320  # 20 ms @ 16 kHz — small chunks keep outbound pacing smooth
 
 
@@ -55,8 +52,9 @@ class ElevenLabsTTSHandler(BaseHandler[TTSIn, TTSOut]):
     RemoteOpenAITTSHandler with the same barge-in and chunk-output contract.
 
     Output format is taken from ``output_format`` (default ``pcm_16000`` → no
-    resample). The upstream HTTP connection is closed immediately on barge-in
-    (``cancel_scope.is_stale``), like the OpenAI-remote handler.
+    resample). Audio is yielded as it arrives. The upstream HTTP connection is
+    closed immediately on barge-in (``cancel_scope.is_stale``), like the
+    OpenAI-remote handler.
     """
 
     def setup(
@@ -127,8 +125,8 @@ class ElevenLabsTTSHandler(BaseHandler[TTSIn, TTSOut]):
         }
         pipeline_start = perf_counter()
         first_chunk = True
-        body = bytearray()
         raw_total = 0
+        chunker = PCMStreamChunker(self.src_rate, SAMPLE_RATE, CHUNK_SAMPLES)
 
         try:
             with self._client.stream(
@@ -162,10 +160,20 @@ class ElevenLabsTTSHandler(BaseHandler[TTSIn, TTSOut]):
                             len(raw),
                         )
                     first_chunk = False
-                    body += raw
+                    # µ-law is one byte per sample, so any split decodes cleanly.
+                    yield from chunker.feed(audioop.ulaw2lin(raw, 2) if self.is_ulaw else raw)
+
+                yield from chunker.finish()
 
                 if DEBUG_MODE:
-                    logger.info("ElevenLabsTTS: stream done — %d bytes read", raw_total)
+                    logger.info(
+                        "ElevenLabsTTS: stream done — %d bytes @ %d Hz → %d samples @ %d Hz (%.2fs audio)",
+                        raw_total,
+                        self.src_rate,
+                        chunker.samples_out,
+                        SAMPLE_RATE,
+                        chunker.samples_out / SAMPLE_RATE,
+                    )
 
         except httpx.HTTPStatusError as exc:
             # Surface ElevenLabs' JSON error body (quota/voice/format issues) at ERROR.
@@ -175,48 +183,9 @@ class ElevenLabsTTSHandler(BaseHandler[TTSIn, TTSOut]):
             except Exception:
                 pass
             logger.error("ElevenLabsTTS request failed: %s %s", exc, detail)
-            return
         except httpx.HTTPError as exc:
-            logger.error("ElevenLabsTTS request failed: %s", exc)
-            return
-
-        if not body:
-            return
-
-        # Decode to int16 mono at src_rate.
-        if self.is_ulaw:
-            pcm = audioop.ulaw2lin(bytes(body), 2)
-            samples = np.frombuffer(pcm, dtype=np.int16)
-        else:
-            usable = bytes(body[: (len(body) // BYTES_PER_SAMPLE) * BYTES_PER_SAMPLE])
-            samples = np.frombuffer(usable, dtype=np.int16)
-        if samples.size == 0:
-            return
-
-        # Resample once over the whole clip to the pipeline rate (avoids per-chunk
-        # boundary artifacts), only when the source rate differs.
-        if self.src_rate != SAMPLE_RATE:
-            g = gcd(SAMPLE_RATE, self.src_rate)
-            resampled = resample_poly(samples.astype(np.float32), SAMPLE_RATE // g, self.src_rate // g)
-            samples = np.clip(np.round(resampled), -32768, 32767).astype(np.int16)
-
-        if DEBUG_MODE:
-            logger.info(
-                "ElevenLabsTTS: %d samples @ %d Hz → %d samples @ %d Hz (%.2fs audio, resample=%s)",
-                samples.size if self.src_rate == SAMPLE_RATE else -1,
-                self.src_rate,
-                samples.size,
-                SAMPLE_RATE,
-                samples.size / SAMPLE_RATE,
-                self.src_rate != SAMPLE_RATE,
-            )
-
-        # Yield fixed CHUNK_SAMPLES chunks, zero-padding the last for alignment.
-        for start in range(0, samples.size, CHUNK_SAMPLES):
-            chunk = samples[start : start + CHUNK_SAMPLES]
-            if chunk.size < CHUNK_SAMPLES:
-                chunk = np.pad(chunk, (0, CHUNK_SAMPLES - chunk.size))
-            yield chunk.copy()
+            # Audio already yielded stays queued; only the rest of the clip is lost.
+            logger.error("ElevenLabsTTS request failed after %d bytes: %s", raw_total, exc)
 
     def cleanup(self) -> None:
         self._client.close()

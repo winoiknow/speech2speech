@@ -13,8 +13,8 @@ from openai.types.realtime import (
 )
 
 from speech_to_speech.api.openai_realtime.handlers.base import RealtimeBaseHandler
-from speech_to_speech.api.openai_realtime.utils import resample
 from speech_to_speech.pipeline.events import SpeechStartedEvent, SpeechStoppedEvent
+from speech_to_speech.utils.resample import StreamResampler
 
 if TYPE_CHECKING:
     from speech_to_speech.api.openai_realtime.service import ServerEvent
@@ -45,7 +45,9 @@ class AudioHandler(RealtimeBaseHandler):
             client_in_rate = getattr(audio_cfg.input.format, "rate", None) or PIPELINE_SAMPLE_RATE
         else:
             client_in_rate = PIPELINE_SAMPLE_RATE
-        pcm_bytes = resample(pcm_bytes, client_in_rate, PIPELINE_SAMPLE_RATE)
+        if st.input_resampler is None or st.input_resampler.from_rate != client_in_rate:
+            st.input_resampler = StreamResampler(client_in_rate, PIPELINE_SAMPLE_RATE, fixed_ratio=True)
+        pcm_bytes = st.input_resampler.process(pcm_bytes)
 
         pcm_bytes = st.audio_remainder + pcm_bytes
 
@@ -150,7 +152,16 @@ class AudioHandler(RealtimeBaseHandler):
                 client_out_rate,
                 PIPELINE_SAMPLE_RATE,
             )
-        audio = resample(audio, PIPELINE_SAMPLE_RATE, client_out_rate)
+        # One resampler per response: history must carry across its deltas, but not
+        # leak the end of an interrupted response into the next one.
+        if (
+            st.output_resampler is None
+            or st.output_resampler.to_rate != client_out_rate
+            or st.output_resampler_response_id != resp_id
+        ):
+            st.output_resampler = StreamResampler(PIPELINE_SAMPLE_RATE, client_out_rate, fixed_ratio=True)
+            st.output_resampler_response_id = resp_id
+        audio = st.output_resampler.process(audio)
         b64 = base64.b64encode(audio).decode("ascii")
         events.append(
             ResponseAudioDeltaEvent(

@@ -56,6 +56,7 @@ from speech_to_speech.pipeline.events import (
 )
 from speech_to_speech.pipeline.messages import GenerateResponseRequest
 from speech_to_speech.pipeline.queue_types import TextEventItem, TextPromptItem
+from speech_to_speech.utils.resample import StreamResampler
 from speech_to_speech.utils.utils import _generate_id
 
 logger = logging.getLogger(__name__)
@@ -169,6 +170,10 @@ class ConnState(BaseModel):
     in_response: bool = False
     audio_buffer_has_data: bool = False
     audio_remainder: bytes = b""
+    # Streaming resamplers (client rate ↔ pipeline rate), created on first use.
+    input_resampler: StreamResampler | None = None
+    output_resampler: StreamResampler | None = None
+    output_resampler_response_id: Optional[str] = None
     current_response_id: Optional[str] = None
     current_item_id: Optional[str] = None
     content_index: int = 0

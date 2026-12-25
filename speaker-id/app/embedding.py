@@ -127,7 +127,7 @@ class RedimNetEmbedder:
     """
 
     default_threshold = 0.51
-    max_seconds = {"cuda": 15.0, "cpu": 4.0}
+    max_seconds = {"cuda": 8.0, "cpu": 4.0}
 
     def __init__(self, model_id: str = REDIMNET_B6, savedir: str = "/models/redimnet2", device: str = "cpu") -> None:
         self.model_id = model_id
@@ -175,7 +175,7 @@ class RedimNetEmbedder:
     def warmup(self) -> None:
         # Errors propagate: a service without its model must not look healthy.
         rng = np.random.default_rng(0)
-        for seconds in (1, 2, 3, 6):  # the first call at a new length is slow on a GPU
+        for seconds in (1, 2, 3, 8):  # the first call at a new length is slow on a GPU
             self.embed((rng.standard_normal(seconds * 16000) * 0.05).astype(np.float32))
 
 

@@ -59,7 +59,7 @@ def test_cpu_failure_is_reported(monkeypatch):
         _embedder("cpu", FakeModel(broken=("cpu",)), monkeypatch).embed(np.ones(32000, np.float32))
 
 
-@pytest.mark.parametrize("device,limit", [("cpu", 4), ("cuda", 15), ("cuda:0", 15)])
+@pytest.mark.parametrize("device,limit", [("cpu", 4), ("cuda", 8), ("cuda:0", 8)])
 def test_long_clips_are_cut(device, limit, monkeypatch):
     model = FakeModel()
     e = _embedder(device, model, monkeypatch)

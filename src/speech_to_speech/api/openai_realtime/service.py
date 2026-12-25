@@ -375,7 +375,8 @@ class RealtimeService:
         try:
             return model_cls.model_validate(raw)  # type: ignore[return-value]
         except ValidationError as e:
-            logger.error(f"Invalid {event_type} payload: {e}")
+            # Leave out the input: it can hold tool arguments or results.
+            logger.error("Invalid %s payload: %s", event_type, e.errors(include_input=False, include_url=False))
             return None
 
     # ── Client event handlers ────────────────────

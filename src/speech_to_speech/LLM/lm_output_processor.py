@@ -64,7 +64,7 @@ class LMOutputProcessor(BaseHandler[LLMOut, TTSIn]):
             logger.warning("LMOutputProcessor received unexpected type: %s", type(lm_output))
             return
 
-        logger.debug(f"LM processor: text='{lm_output.text}', tools={lm_output.tools}")
+        logger.debug(f"LM processor: text='{lm_output.text}', tools={[t.name for t in lm_output.tools or []]}")
 
         if self.text_output_queue is not None:
             event = AssistantTextEvent(text=lm_output.text)

@@ -65,6 +65,9 @@ os.environ["TORCHINDUCTOR_CACHE_DIR"] = os.path.join(CURRENT_DIR, "tmp")
 console = Console()
 logger = logging.getLogger(__name__)
 logging.getLogger("numba").setLevel(logging.WARNING)  # quiet down numba logs
+# At debug level these log whole requests and messages, tool arguments included.
+for _name in ("openai", "websockets"):
+    logging.getLogger(_name).setLevel(logging.INFO)
 
 
 @dataclass

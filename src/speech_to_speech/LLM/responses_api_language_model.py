@@ -269,7 +269,9 @@ class ResponsesApiModelHandler(BaseHandler[LLMIn, LLMOut]):
                     remaining = " ".join(sentence_batch)
                     if remaining or tools:
                         logger.debug(f"Clean text: {clean_text}")
-                        logger.info(f"Tools: {tools}")
+                        if tools:
+                            # Names only: arguments can hold keys and personal data.
+                            logger.info("Tools: %s", [t.name for t in tools])
                         yield LLMResponseChunk(
                             text=remaining,
                             language_code=language_code,
@@ -318,7 +320,9 @@ class ResponsesApiModelHandler(BaseHandler[LLMIn, LLMOut]):
                         else:
                             logger.warning(f"Not supported message type: {message.type}")
                     logger.debug(f"Clean text: {clean_text}")
-                    logger.info(f"Tools: {tools}")
+                    if tools:
+                        # Names only: arguments can hold keys and personal data.
+                        logger.info("Tools: %s", [t.name for t in tools])
                     if clean_text.strip() or tools:
                         yield LLMResponseChunk(
                             text=clean_text.strip(),

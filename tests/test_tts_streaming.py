@@ -1,6 +1,5 @@
 """TTS audio must reach the pipeline while the endpoint is still sending."""
 
-import audioop
 from queue import Queue
 from threading import Event
 from unittest.mock import MagicMock, patch
@@ -11,7 +10,7 @@ import pytest
 
 from speech_to_speech.pipeline.cancel_scope import CancelScope
 from speech_to_speech.pipeline.messages import TTSInput
-from speech_to_speech.TTS.elevenlabs_tts_handler import ElevenLabsTTSHandler
+from speech_to_speech.TTS.elevenlabs_tts_handler import ElevenLabsTTSHandler, _ulaw_to_pcm16
 from speech_to_speech.TTS.remote_openai_tts_handler import RemoteOpenAITTSHandler
 
 TEXT = TTSInput(text="Hello there.", language_code="en")
@@ -87,8 +86,13 @@ def test_dropped_connection_keeps_audio_already_received(handler_cls):
         np.testing.assert_array_equal(np.concatenate(list(h.process(TEXT))), PCM)
 
 
+def test_ulaw_decoding_matches_g711():
+    pcm = np.frombuffer(_ulaw_to_pcm16(bytes([0x00, 0x7F, 0x80, 0xFF, 0x10, 0xD5])), np.int16)
+    assert pcm.tolist() == [-32124, 0, 32124, 0, -15996, 716]
+
+
 def test_elevenlabs_ulaw_is_decoded_and_resampled():
-    ulaw = audioop.lin2ulaw(PCM.tobytes(), 2)
+    ulaw = bytes(i % 256 for i in range(PCM.size))
     h = _handler(ElevenLabsTTSHandler, output_format="ulaw_8000")
     with patch.object(h._client, "stream", return_value=_stream([ulaw[:1001], ulaw[1001:]])):
         assert sum(c.size for c in h.process(TEXT)) == PCM.size * 2

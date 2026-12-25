@@ -4,13 +4,13 @@
 
 from __future__ import annotations
 
-import audioop
 import logging
 from threading import Event
 from time import perf_counter
 from typing import Iterator
 
 import httpx
+import numpy as np
 from rich.console import Console
 
 from speech_to_speech.baseHandler import BaseHandler
@@ -42,6 +42,20 @@ def _decode_params(output_format: str) -> tuple[int, bool]:
     raise ValueError(
         f"Unsupported ELEVENLABS_OUTPUT_FORMAT {output_format!r}; use 'pcm_<rate>' or 'ulaw_8000' (mp3 not supported)"
     )
+
+
+def _ulaw_table() -> np.ndarray:
+    """All 256 G.711 μ-law codes as int16 (stdlib ``audioop`` is gone in Python 3.13)."""
+    code = ~np.arange(256, dtype=np.int32) & 0xFF
+    magnitude = ((((code & 0x0F) << 3) + 0x84) << ((code >> 4) & 0x07)) - 0x84
+    return np.where(code & 0x80, -magnitude, magnitude).astype("<i2")
+
+
+_ULAW_TO_PCM16 = _ulaw_table()
+
+
+def _ulaw_to_pcm16(raw: bytes) -> bytes:
+    return _ULAW_TO_PCM16[np.frombuffer(raw, dtype=np.uint8)].tobytes()
 
 
 class ElevenLabsTTSHandler(BaseHandler[TTSIn, TTSOut]):
@@ -161,7 +175,7 @@ class ElevenLabsTTSHandler(BaseHandler[TTSIn, TTSOut]):
                         )
                     first_chunk = False
                     # µ-law is one byte per sample, so any split decodes cleanly.
-                    yield from chunker.feed(audioop.ulaw2lin(raw, 2) if self.is_ulaw else raw)
+                    yield from chunker.feed(_ulaw_to_pcm16(raw) if self.is_ulaw else raw)
 
                 yield from chunker.finish()
 

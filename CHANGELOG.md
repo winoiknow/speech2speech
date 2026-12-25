@@ -24,6 +24,8 @@ Measurements: [`results/README.md`](results/README.md).
   core and stalled for 1–2 s on a busy host, past the 0.8 s limit. It now uses 4
   threads (`SPEAKER_ID_THREADS`), and `SPEAKER_ID_TIMEOUT` defaults to 1.5 s. If your
   `.env` still sets `SPEAKER_ID_TIMEOUT=0.8`, update it.
+- **ElevenLabs on Python 3.13+.** The handler imported `audioop`, which Python 3.13
+  removed, so it could not load.
 
 ---
 

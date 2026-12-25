@@ -43,6 +43,15 @@ def _energy_trim(audio: np.ndarray, frame: int = 320, ratio: float = 0.1) -> np.
     return audio[voiced[0] * frame : (voiced[-1] + 1) * frame]
 
 
+def trim_speech(audio: np.ndarray, min_seconds: float = 0.5) -> np.ndarray:
+    """Trim a live turn exactly like an enrollment sample, so both are embedded alike.
+
+    Falls back to the untrimmed audio when almost nothing is left.
+    """
+    trimmed = _energy_trim(audio)
+    return trimmed if len(trimmed) >= min_seconds * SR else audio
+
+
 def check_sample(
     audio: np.ndarray,
     min_seconds: float = 2.0,

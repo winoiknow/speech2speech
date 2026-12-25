@@ -55,7 +55,7 @@ from .models import (
     SpeakerInfo,
     SpeakerList,
 )
-from .quality import check_sample
+from .quality import SR, check_sample, trim_speech
 from .store import SqliteNumpyStore
 
 logging.basicConfig(level=os.environ.get("LOG_LEVEL", "info").upper())
@@ -141,15 +141,16 @@ async def identify(file: UploadFile = File(...), sample_rate: int | None = Form(
     embedder, store = _state["embedder"], _state["store"]
     data = await file.read()
     try:
-        audio = decode_to_f32_16k(data)
-        emb = embedder.embed(audio)
+        speech = trim_speech(decode_to_f32_16k(data))
+        emb = embedder.embed(speech)
     except Exception as e:
         # Decode/embed failure must not look like a confident match.
         logger.warning("identify: decode/embed failed (%s) → unknown", e)
         return IdentifyResponse(decision="unknown", threshold=SIMILARITY_THRESHOLD,
                                 ambiguous_margin=AMBIGUOUS_MARGIN, embedding_model=embedder.model_id)
     v = decide(store.query(emb, top_k=5), SIMILARITY_THRESHOLD, AMBIGUOUS_MARGIN)
-    logger.info("identify: decision=%s id=%s score=%.3f rup=%.3f", v.decision, v.speaker_id, v.score, v.runner_up_score)
+    logger.info("identify: decision=%s id=%s score=%.3f rup=%.3f speech=%.1fs",
+                v.decision, v.speaker_id, v.score, v.runner_up_score, len(speech) / SR)
     return IdentifyResponse(
         decision=v.decision, speaker_id=v.speaker_id, name=v.name,
         score=round(v.score, 4), runner_up_score=round(v.runner_up_score, 4),
@@ -440,8 +441,7 @@ async def invite_test(token: str, file: UploadFile = File(...)) -> dict:
     embedder, store = _state["embedder"], _state["store"]
     data = await file.read()
     try:
-        audio = decode_to_f32_16k(data)
-        emb = embedder.embed(audio)
+        emb = embedder.embed(trim_speech(decode_to_f32_16k(data)))
     except Exception as e:
         raise HTTPException(status_code=400, detail=f"bad audio: {e}")
     score = store.score_against_speaker(emb, inv.speaker_id)

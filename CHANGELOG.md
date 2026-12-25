@@ -4,6 +4,16 @@ All notable changes to this fork of [huggingface/speech-to-speech](https://githu
 
 ---
 
+## [Unreleased]
+
+### Fixed
+
+- **Speaker ID misses short turns.** Enrollment samples were trimmed to the speech, but
+  live turns were matched with the silence around them. Both are now trimmed the same
+  way. In a simulation of short, noisy turns, correct matches rose from 69% to 90%.
+
+---
+
 ## [0.5.0] — 2026-12-24
 
 Measurements: [`results/README.md`](results/README.md).

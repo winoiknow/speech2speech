@@ -4,11 +4,13 @@
 """Speaker-embedding models behind a pluggable interface.
 
 ``Embedder`` is the contract the rest of the service codes against; swapping the
-model (ECAPA now, pyannote/embedding later for the Phase-4 diarization ecosystem)
-is just a different implementation — nothing else changes.
+model is just a different implementation — nothing else changes. Voiceprints only
+compare within one model, so changing it means enrolling everyone again.
 
+  * RedimNetEmbedder — ReDimNet2-B6 (192-d), the default. Much better than ECAPA on
+    short or noisy turns. Fast on a GPU, usable on a CPU.
   * EcapaEmbedder — SpeechBrain ECAPA-TDNN (spkrec-ecapa-voxceleb), 192-d,
-    non-gated, strong text-independent recognition. The Phase-1 default.
+    non-gated. The previous default; lighter on a CPU.
   * StubEmbedder — deterministic hash-based vector, no torch. Lets the service
     run for contract/CI tests without the model.
 
@@ -31,6 +33,8 @@ logger = logging.getLogger("speaker_id.embedding")
 class Embedder(Protocol):
     model_id: str
     dim: int
+    device: str
+    default_threshold: float  # cosine cutoff when SIMILARITY_THRESHOLD is not set
 
     def embed(self, audio_f32_16k: np.ndarray) -> np.ndarray: ...
 
@@ -44,6 +48,9 @@ def _l2(v: np.ndarray) -> np.ndarray:
 
 class StubEmbedder:
     """Deterministic, torch-free embedder for tests (same audio → same vector)."""
+
+    device = "cpu"
+    default_threshold = 0.65
 
     def __init__(self, dim: int = 192) -> None:
         self.model_id = "stub"
@@ -61,6 +68,8 @@ class StubEmbedder:
 class EcapaEmbedder:
     """SpeechBrain ECAPA-TDNN speaker encoder (lazy-loaded)."""
 
+    default_threshold = 0.45
+
     def __init__(
         self,
         source: str = "speechbrain/spkrec-ecapa-voxceleb",
@@ -71,7 +80,7 @@ class EcapaEmbedder:
         self.dim = 192
         self._source = source
         self._savedir = savedir
-        self._device = device
+        self._device = self.device = device
         self._clf = None
 
     def _ensure(self) -> None:
@@ -106,8 +115,87 @@ class EcapaEmbedder:
             logger.warning("ECAPA warmup pass failed (non-fatal): %s", e)
 
 
-def make_embedder(model_id: str, savedir: str = "/models/ecapa", device: str = "cpu") -> Embedder:
+REDIMNET_B6 = "redimnet2-b6-vb2+vox2+cnc2_v0-ptn"
+
+
+class RedimNetEmbedder:
+    """ReDimNet2 speaker encoder (github.com/PalabraAI/redimnet2, MIT).
+
+    If the GPU is missing or fails, the SAME model continues on the CPU, so stored
+    voiceprints stay valid. Clips are cut to their middle part: accuracy is flat
+    beyond ~3 s of speech, and on a CPU a long clip would miss the caller's timeout.
+    """
+
+    default_threshold = 0.51
+    max_seconds = {"cuda": 8.0, "cpu": 4.0}
+
+    def __init__(self, model_id: str = REDIMNET_B6, savedir: str = "/models/redimnet2", device: str = "cpu") -> None:
+        self.model_id = model_id
+        self.dim = 192
+        self.device = device
+        self._path = f"{savedir}/{model_id.removeprefix('redimnet2-')}.pt"
+        self._model = None
+
+    def _load(self):
+        import torch
+        from redimnet2.redimnet2 import ReDimNet2Wrap
+
+        ckpt = torch.load(self._path, map_location="cpu", weights_only=True)
+        model = ReDimNet2Wrap(**ckpt["model_config"])
+        model.load_state_dict(ckpt["state_dict"])
+        return model.eval()
+
+    def _forward(self, audio: np.ndarray) -> np.ndarray:
+        import torch
+
+        if self._model is None:
+            logger.info("Loading %s (%s)", self.model_id, self.device)
+            self._model = self._load().to(self.device)
+        n = int(self.max_seconds[self.device.split(":")[0]] * 16000)
+        start = max(0, (audio.size - n) // 2)
+        wav = torch.from_numpy(np.ascontiguousarray(audio[start : start + n], dtype=np.float32)).unsqueeze(0)
+        with torch.no_grad():
+            return self._model(wav.to(self.device)).reshape(-1).float().cpu().numpy()
+
+    def embed(self, audio_f32_16k: np.ndarray) -> np.ndarray:
+        if audio_f32_16k.size < 1600:
+            raise ValueError("audio too short")
+        try:
+            emb = self._forward(audio_f32_16k)
+        except RuntimeError as e:  # torch reports CUDA faults and out-of-memory this way
+            if self.device == "cpu":
+                raise
+            logger.error("GPU failed (%s); using the CPU until restart", e)
+            self.device, self._model = "cpu", None
+            emb = self._forward(audio_f32_16k)
+        if not np.isfinite(emb).all():
+            raise ValueError("model returned invalid values")
+        return _l2(emb)
+
+    def warmup(self) -> None:
+        # Errors propagate: a service without its model must not look healthy.
+        rng = np.random.default_rng(0)
+        for seconds in (1, 2, 3, 8):  # the first call at a new length is slow on a GPU
+            self.embed((rng.standard_normal(seconds * 16000) * 0.05).astype(np.float32))
+
+
+def resolve_device(device: str) -> str:
+    """``auto`` → the GPU if there is one; a requested but missing GPU → CPU."""
+    if device == "cpu":
+        return "cpu"
+    import torch
+
+    if torch.cuda.is_available():
+        return "cuda" if device == "auto" else device
+    if device != "auto":
+        logger.warning("device %s is not available; using the CPU", device)
+    return "cpu"
+
+
+def make_embedder(model_id: str, savedir: str = "", device: str = "cpu") -> Embedder:
     if not model_id or model_id == "stub":
         return StubEmbedder()
-    # only ECAPA today; pyannote/wespeaker land here as additional branches.
-    return EcapaEmbedder(source=model_id, savedir=savedir, device=device)
+    device = resolve_device(device)
+    if model_id.startswith("redimnet2-"):
+        return RedimNetEmbedder(model_id, savedir=savedir or "/models/redimnet2", device=device)
+    return EcapaEmbedder(source=model_id, savedir=savedir or "/models/ecapa", device=device)

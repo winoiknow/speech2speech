@@ -51,8 +51,9 @@
     </div>
     <label class="chk"><input id="consent" type="checkbox">
       I consent to my voice being recorded and stored as a biometric profile for speaker recognition. I can delete it at any time.</label>
-    <div class="row"><button id="createBtn" class="primary" disabled>Create speaker</button>
+    <div class="row"><button id="createBtn" class="primary">Create speaker</button>
       <span id="current" class="muted">No speaker selected</span></div>
+    <div id="createMsg" class="msg"></div>
     <table id="speakers"><thead><tr><th>Name</th><th>id</th><th>samples</th><th>created</th><th></th></tr></thead><tbody></tbody></table>
   </section>
 
@@ -206,8 +207,12 @@ async function updateCount() {
   $('prog').value = Math.min(n, TARGET);
 }
 
-$('consent').onchange = () => $('createBtn').disabled = !$('consent').checked;
+$('consent').onchange = () => { if ($('consent').checked) $('createMsg').className='msg'; };
 $('createBtn').onclick = async () => {
+  if (!$('consent').checked) {
+    $('createMsg').className='msg bad'; $('createMsg').textContent='Tick the consent box above first.';
+    return;
+  }
   try {
     const s = await api('/v1/speakers', {method:'POST', headers:{'content-type':'application/json'},
       body: JSON.stringify({name:$('name').value||null, language:$('lang').value, consent:true})});

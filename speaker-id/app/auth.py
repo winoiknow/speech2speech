@@ -190,7 +190,8 @@ def _authorized_email(email: Optional[str]) -> bool:
 router = APIRouter()
 
 
-def _login_page() -> str:
+def _login_page(expired: bool = False) -> str:
+    notice = "<p>That sign-in attempt expired. Please sign in again.</p>" if expired else ""
     sso = ('<a class="btn" href="/auth/oidc/login">Sign in with SSO</a>'
            if _config.oidc_enabled else "")
     local = ('<form method="post" action="/auth/local">'
@@ -199,17 +200,18 @@ def _login_page() -> str:
              if _config.local_admin_token else "")
     if not (sso or local):
         local = "<p>No admin auth configured — the console is open.</p>"
-    return f"""<!doctype html><meta charset=utf-8><title>speaker-id admin sign in</title>
+    return f"""<!doctype html><meta charset=utf-8>
+<meta name=viewport content="width=device-width,initial-scale=1"><title>speaker-id admin sign in</title>
 <style>body{{font:16px system-ui;max-width:22rem;margin:5rem auto;padding:0 1rem}}
 .btn{{display:inline-block;margin:.4rem 0;padding:.6rem 1rem;border:1px solid #888;border-radius:.4rem;
 background:#f5f5f5;text-decoration:none;color:#111;cursor:pointer}}
 input{{width:100%;padding:.5rem;margin:.3rem 0;box-sizing:border-box}}</style>
-<h2>speaker-id admin</h2>{sso}{local}"""
+<h2>speaker-id admin</h2>{notice}{sso}{local}"""
 
 
 @router.get("/auth/login", include_in_schema=False)
-def login_page() -> HTMLResponse:
-    return HTMLResponse(_login_page())
+def login_page(expired: bool = False) -> HTMLResponse:
+    return HTMLResponse(_login_page(expired))
 
 
 @router.get("/auth/oidc/login", include_in_schema=False)
@@ -247,13 +249,20 @@ async def oidc_callback(request: Request):
     if error:
         raise HTTPException(status_code=401, detail=f"OIDC error: {error} "
                             f"{request.query_params.get('error_description', '')}".strip())
+    from authlib.integrations.base_client.errors import MismatchingStateError
+
     oauth = _ensure_oauth()
     try:
         token = await _exchange_code(oauth.idp, request)
         userinfo = dict(await oauth.idp.userinfo(token=token))
+    except MismatchingStateError:
+        # A stale or repeated callback (old tab, back button, lost cookie). Never
+        # sign in from it: an existing session continues, anyone else starts over.
+        logger.warning("OIDC callback did not match a sign-in started in this browser")
+        url = "/enroll" if admin_session(request) else "/auth/login?expired=1"
+        return RedirectResponse(url=url, status_code=303)
     except Exception as e:
-        # Surface the real reason (mismatching_state from a lost session cookie,
-        # redirect_uri mismatch, unreachable userinfo, …) instead of a generic 401.
+        # Surface the real reason (redirect_uri mismatch, unreachable userinfo, …) instead of a generic 401.
         logger.exception("OIDC code exchange / userinfo failed")
         raise HTTPException(status_code=401, detail=f"OIDC authentication failed: {e}")
 

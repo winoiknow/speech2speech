@@ -4,6 +4,36 @@ All notable changes to this fork of [huggingface/speech-to-speech](https://githu
 
 ---
 
+## [Unreleased]
+
+### Changed
+
+- **Speaker ID uses the ReDimNet2-B6 voice model.** In a simulation of 1–3 s turns it
+  recognized 98% of noisy turns against 85% for ECAPA, and 94% against 65% with other
+  people talking. **Everyone must enroll again.** To keep the old model, set
+  `EMBEDDING_MODEL=speechbrain/spkrec-ecapa-voxceleb`.
+- **The default speaker ID cutoff follows the model** (B6 0.51, ECAPA 0.45). If you set
+  `SIMILARITY_THRESHOLD` for ECAPA, clear it.
+
+### Added
+
+- **Speaker ID on an NVIDIA GPU** through `docker-compose.gpu.yml`, with the CPU as fallback.
+  `/healthz` reports the device in use.
+- `SAVE_AUDIO_DIR` keeps received audio for testing voice models. Off by default.
+
+### Fixed
+
+- The speaker list counted samples from another voice model, which can't be matched.
+- **Tool arguments no longer reach the s2s log.** They can hold access keys and personal
+  data. Only tool names are logged now, at every log level. Older logs may still contain
+  arguments, so replace any key that was passed to a tool.
+- Signing in to speaker ID could end on `{"detail":"Not Found"}` or an error page. `/` now
+  opens the enrollment page, and an expired sign-in returns to the login page.
+- "Create speaker" on the enrollment page now says when the consent box isn't ticked,
+  instead of staying greyed out.
+
+---
+
 ## [0.5.1] — 2026-12-24
 
 ### Fixed

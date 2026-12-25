@@ -163,7 +163,7 @@ services:
   # Owns the embedding model + speaker store + enrollment UI (kept out of the lean
   # s2s-app image). The source is vendored in this repo under ./speaker-id, so it
   # builds and runs from this same compose — no sibling checkout needed. Opt-in so
-  # the default `docker compose up` is unchanged (the heavy torch/ECAPA build only
+  # the default `docker compose up` is unchanged (the heavy torch build only
   # runs when you ask for it):
   #   docker compose --profile speaker-id up --build   (then set SPEAKER_ID_ENABLED=1)
   # Config reference: docs/SPEAKER_ID.md.
@@ -177,23 +177,31 @@ services:
         # image. Default 0 keeps it torch-light (stub diarizer only). Build-time:
         # changing it needs a rebuild (--build), not just `up`.
         INSTALL_PYANNOTE: ${INSTALL_PYANNOTE:-0}
+        # PyTorch build: cpu here; docker-compose.gpu.yml switches it to CUDA.
+        TORCH_VARIANT: ${SPEAKER_ID_TORCH:-cpu}
     ports:
       - "9100:9100"
     environment:
       LOG_LEVEL: ${LOG_LEVEL:-info}
       # ── Recognition / embedding ──────────────────────────────────────
-      # ECAPA-TDNN (non-gated, baked into the image). Set EMBEDDING_MODEL=stub
-      # for a torch-free run.
-      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-speechbrain/spkrec-ecapa-voxceleb}
-      EMBEDDING_DEVICE: ${EMBEDDING_DEVICE:-cpu}
+      # ReDimNet2-B6, baked into the image. Alternatives: the older, lighter
+      # speechbrain/spkrec-ecapa-voxceleb, or "stub" (no model). Changing the model
+      # means enrolling everyone again.
+      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-redimnet2-b6-vb2+vox2+cnc2_v0-ptn}
+      # auto = GPU if the container has one (docker-compose.gpu.yml), else CPU.
+      EMBEDDING_DEVICE: ${EMBEDDING_DEVICE:-auto}
       # CPU threads for the voice model. One per core stalls for 1-2 s on a busy host.
       OMP_NUM_THREADS: ${SPEAKER_ID_THREADS:-4}
       STORE_BACKEND: ${STORE_BACKEND:-sqlite}
       STORE_PATH: ${STORE_PATH:-/data/speakers.db}
-      # Cosine cutoff for "known" — calibrate per model+channel (docs/SPEAKER_ID.md).
-      SIMILARITY_THRESHOLD: ${SIMILARITY_THRESHOLD:-0.65}
+      # Cosine cutoff for "known". Empty = the model's own default (docs/SPEAKER_ID.md).
+      SIMILARITY_THRESHOLD: ${SIMILARITY_THRESHOLD:-}
       AMBIGUOUS_MARGIN: ${AMBIGUOUS_MARGIN:-0.08}
       MIN_SAMPLE_SECONDS: ${MIN_SAMPLE_SECONDS:-2.0}
+      # Keep received audio for testing, e.g. /data/recordings. Empty = off. These are
+      # voice recordings: get consent, and delete them afterwards.
+      SAVE_AUDIO_DIR: ${SAVE_AUDIO_DIR:-}
+      SAVE_AUDIO_MAX_FILES: ${SAVE_AUDIO_MAX_FILES:-500}
       # ── Diarization (Phase 4, Tier 2 — off the s2s hot path) ──────────
       # "stub" = torch-free, one span per clip (default). Set to
       # pyannote/speaker-diarization-community-1 (gated, needs HF_TOKEN +

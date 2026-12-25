@@ -86,10 +86,11 @@ and the next turn completed normally.
 
 - The STT, LLM and TTS services were local stubs. The F5-like stub sends 16.5 s of audio in three
   parts at 3.1, 5.9 and 8.7 s. The first and last times come from `docs/LATENCY.md`; the middle one
-  is assumed. **Real F5 and ElevenLabs endpoints have not been tested.**
+  is assumed. A later check of the F5 handler against a real F5
+  server gave first audio at about 3 s of 9 s for three sentences. **ElevenLabs has not been tested.**
 - The TTS timing is one turn per version. The live runs are short, on a shared 8-core machine, so
   trust the ratios more than the exact values.
-- The Docker image has not been rebuilt with the edited `Dockerfile`.
+- The Docker image builds with the edited `Dockerfile` and loads the VAD model offline.
 
 ## Run it again
 

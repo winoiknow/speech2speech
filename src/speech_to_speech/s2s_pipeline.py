@@ -185,7 +185,7 @@ def get_stt_handler(
     text_prompt_queue: Queue[STTOutItem],
     remote_openai_stt_handler_kwargs: RemoteOpenAISTTHandlerArguments,
     speaker_client: Any | None = None,
-    speaker_timeout: float = 0.8,
+    speaker_timeout: float = 1.5,
     diarize_enabled: bool = False,
 ) -> BaseHandler[STTIn, STTOut]:
     if module_kwargs.stt != "openai-remote":

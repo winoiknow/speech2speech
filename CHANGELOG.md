@@ -20,6 +20,10 @@ Measurements: [`results/README.md`](results/README.md).
 
 - **Chunk-edge artifacts in client audio.** 24 kHz ↔ 16 kHz conversion was done per
   chunk with no shared history. It is now continuous, and cheaper.
+- **Known speakers labeled `unknown`.** The speaker-id model used one thread per CPU
+  core and stalled for 1–2 s on a busy host, past the 0.8 s limit. It now uses 4
+  threads (`SPEAKER_ID_THREADS`), and `SPEAKER_ID_TIMEOUT` defaults to 1.5 s. If your
+  `.env` still sets `SPEAKER_ID_TIMEOUT=0.8`, update it.
 
 ---
 

@@ -67,7 +67,7 @@ class RemoteOpenAISTTHandler(BaseHandler[STTIn, STTOut]):
         language: str = "en",
         timeout: float = 30.0,
         speaker_client: Any | None = None,  # RemoteSpeakerClient when SPEAKER_ID_ENABLED
-        speaker_timeout: float = 0.8,
+        speaker_timeout: float = 1.5,
         diarize_enabled: bool = False,  # SPEAKER_DIARIZE_ENABLED — carry audio forward
         gen_kwargs: dict | None = None,  # accepted for pipeline compatibility, unused
     ) -> None:

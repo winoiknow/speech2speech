@@ -24,6 +24,10 @@ All notable changes to this fork of [huggingface/speech-to-speech](https://githu
 ### Fixed
 
 - The speaker list counted samples from another voice model, which can't be matched.
+- Signing in to speaker ID could end on `{"detail":"Not Found"}` or an error page. `/` now
+  opens the enrollment page, and an expired sign-in returns to the login page.
+- "Create speaker" on the enrollment page now says when the consent box isn't ticked,
+  instead of staying greyed out.
 
 ---
 

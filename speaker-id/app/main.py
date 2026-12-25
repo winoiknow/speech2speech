@@ -291,12 +291,18 @@ async def add_sample(speaker_id: str, file: UploadFile = File(...),
     return AddSampleResponse(speaker_id=speaker_id, sample_id=sample_id, samples=total, duration_s=round(q.duration_s, 2))
 
 
+@app.get("/", include_in_schema=False)
+def root() -> RedirectResponse:
+    # Identity providers often send people to the bare host after signing in.
+    return RedirectResponse(url="/enroll", status_code=303)
+
+
 @app.get("/enroll", include_in_schema=False)
 def enroll_page(request: Request):
     # Browser surface — redirect to the login page instead of a 401 when not signed in.
     if auth.admin_session(request) is None:
         return RedirectResponse(url="/auth/login", status_code=303)
-    return FileResponse(os.path.join(_STATIC_DIR, "enroll.html"))
+    return FileResponse(os.path.join(_STATIC_DIR, "enroll.html"), headers={"Cache-Control": "no-cache"})
 
 
 @app.get("/v1/speakers", response_model=SpeakerList)

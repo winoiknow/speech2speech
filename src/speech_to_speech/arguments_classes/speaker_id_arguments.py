@@ -23,7 +23,7 @@ class SpeakerIdHandlerArguments:
         default_factory=lambda: os.environ.get("SPEAKER_ID_BASE_URL", "http://speaker-id:9100")
     )
     speaker_id_api_key: str = field(default_factory=lambda: os.environ.get("SPEAKER_ID_API_KEY", ""))
-    speaker_id_timeout: float = field(default_factory=lambda: float(os.environ.get("SPEAKER_ID_TIMEOUT", "0.8")))
+    speaker_id_timeout: float = field(default_factory=lambda: float(os.environ.get("SPEAKER_ID_TIMEOUT", "1.5")))
     # Inline dialogue tag applied ONLY on a confident `known` match. {name} and
     # {speaker_id} are available. Empty string disables inline labeling.
     speaker_id_label_format: str = field(default_factory=lambda: os.environ.get("SPEAKER_ID_LABEL_FORMAT", "[{name}] "))

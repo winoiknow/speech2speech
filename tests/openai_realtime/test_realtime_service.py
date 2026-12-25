@@ -7,6 +7,7 @@ validated for correct type, attributes, and state transitions.
 import base64
 import json
 
+import numpy as np
 import pytest
 from openai.types.realtime import (
     ConversationItemCreatedEvent,
@@ -1480,3 +1481,55 @@ class TestChatToolCallTracking:
 
         chat.append_tool_output("call_z", self._fco("call_z"))
         assert chat._has_call_id_in_buffer("call_z")
+
+
+# ===================================================================
+# Streaming resample across events
+# ===================================================================
+
+
+class TestStreamingResample:
+    """Client rate conversion must be continuous across events, not per event."""
+
+    def _configure(self, service, conn_id):
+        fmt = {"format": {"type": "audio/pcm", "rate": 24000}}
+        event = service.parse_client_event(
+            {"type": "session.update", "session": {"type": "realtime", "audio": {"input": fmt, "output": fmt}}}
+        )
+        service.handle_session_update(conn_id, event)
+
+    @staticmethod
+    def _tone(n, rate):
+        return (8000 * np.sin(2 * np.pi * 440 * np.arange(n) / rate)).astype(np.int16)
+
+    @staticmethod
+    def _max_step(pcm):
+        """Largest jump in slope: a chunk-edge glitch shows up as a spike."""
+        return np.abs(np.diff(pcm.astype(int), 2))[100:].max()
+
+    def test_inbound_has_no_chunk_edges(self, service, conn_id):
+        self._configure(service, conn_id)
+        pcm = self._tone(24000, 24000)
+        out = []
+        for i in range(0, pcm.size, 480):
+            audio = base64.b64encode(pcm[i : i + 480].tobytes()).decode()
+            event = service.parse_client_event({"type": "input_audio_buffer.append", "audio": audio})
+            out += service.handle_audio_append(conn_id, event)
+        got = np.frombuffer(b"".join(out), np.int16)
+        assert self._max_step(got) <= self._max_step(self._tone(16000, 16000)) + 3
+
+    def test_outbound_deltas_are_continuous_and_reset_per_response(self, service, conn_id):
+        self._configure(service, conn_id)
+        pcm = self._tone(16000, 16000)[: 512 * 31]
+        deltas = []
+        for i in range(0, pcm.size, 512):
+            events = service.encode_audio_chunk(conn_id, pcm[i : i + 512].tobytes())
+            deltas.append(base64.b64decode(events[-1].delta))
+        assert {len(d) for d in deltas} == {768 * 2}
+        got = np.frombuffer(b"".join(deltas), np.int16)
+        assert self._max_step(got) <= self._max_step(self._tone(24000, 24000)) + 3
+
+        first = service._state(conn_id).output_resampler
+        service.finish_audio_response(conn_id)
+        service.encode_audio_chunk(conn_id, pcm[:512].tobytes())
+        assert service._state(conn_id).output_resampler is not first

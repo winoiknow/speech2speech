@@ -25,7 +25,7 @@ _VALID = {"known", "unknown", "ambiguous"}
 
 
 class RemoteSpeakerClient:
-    def __init__(self, base_url: str, api_key: str = "", timeout: float = 0.8, diarize_timeout: float = 5.0) -> None:
+    def __init__(self, base_url: str, api_key: str = "", timeout: float = 1.5, diarize_timeout: float = 5.0) -> None:
         base = base_url.rstrip("/")
         self.endpoint = base + "/v1/identify"
         self.diarize_endpoint = base + "/v1/diarize"

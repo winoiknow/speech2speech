@@ -302,7 +302,7 @@ endpoints, enrollment UI, admin/SSO and config.
 | `SPEAKER_ID_ENABLED` | `0` | Master switch for inline identify |
 | `SPEAKER_ID_BASE_URL` | `http://speaker-id:9100` | speaker-id service base URL |
 | `SPEAKER_ID_API_KEY` | *(none)* | Auth key for the service |
-| `SPEAKER_ID_TIMEOUT` | `0.8` | Hard timeout (s) on identify; on timeout → `unknown`, no retry. Because identify overlaps the transcribe round-trip, a modest bump (e.g. `1.5`) is mostly free and reduces `unknown` labels on a slow first call. |
+| `SPEAKER_ID_TIMEOUT` | `1.5` | Hard timeout (s) on identify; on timeout → `unknown`, no retry. Identify overlaps the transcribe round-trip, so the limit rarely adds delay. |
 | `SPEAKER_ID_LABEL_FORMAT` | `[{name}]` | Inline tag on a confident match; `{name}` / `{speaker_id}` available; empty = off |
 | `SPEAKER_DIARIZE_ENABLED` | `0` | Async conference diarization, **off the hot path**: `/v1/diarize` runs after the turn and drives an idempotent, revision-versioned corrective event that replaces span labels by item_id. Dropped-safe. |
 | `SPEAKER_DIARIZE_TIMEOUT` | `5.0` | Timeout (s) for the off-path diarize call |
@@ -424,7 +424,7 @@ log lines and stack dumps are attributable to the right session.
 | Client connects then drops during a slow first connect | First connect warms models at startup now; if you still see multi-second builds, check `pipeline built + started in … ms` and which service is slow. |
 | `1011` close on an idle/long turn | Raise `S2S_WS_PING_TIMEOUT`, or set `S2S_WS_PING_INTERVAL=0` and tend keepalive on the client. |
 | Every turn labeled `unknown` + "speaker identify is failing … client has been closed" | Was a shared-client bug (fixed in 0.3.0). If seen on an older build, restart s2s; on 0.3.0 the shared speaker-id client is no longer closed per session. |
-| Occasional `unknown` + a transient identify `ReadTimeout` that recovers | The service exceeded `SPEAKER_ID_TIMEOUT` on one call (fail-safe). Raise `SPEAKER_ID_TIMEOUT` (e.g. `1.5`) — it overlaps transcribe, so it's mostly free. |
+| Occasional `unknown` + a transient identify `ReadTimeout` that recovers | The service exceeded `SPEAKER_ID_TIMEOUT` on one call (fail-safe). If it keeps happening, lower `SPEAKER_ID_THREADS` on the speaker-id side (too many threads stall on a busy host) and check `SPEAKER_ID_TIMEOUT` is `1.5`, not the older `0.8`. |
 | Phantom barge-ins / agent cuts itself off | Enable AEC and tune the VAD gates with `DEBUG_MODE=on` — see §4.6. |
 | No memory across turns | The client is opening a new WebSocket per turn; hold one open across turns — see §4.8. |
 

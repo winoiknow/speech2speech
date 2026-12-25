@@ -1,0 +1,18 @@
+total 15.0 ms CPU per s of audio; utterances (s): [7.902, 38.526, 2.174]
+  in: json + pydantic        0.71
+  in: base64 + resample      3.21
+  in: VAD                    8.18
+  out: resample + base64     2.39
+  out: serialise             0.48
+total 15.4 ms CPU per s of audio; utterances (s): [7.902, 38.526, 2.174]
+  in: json + pydantic        0.74
+  in: base64 + resample      3.37
+  in: VAD                    8.43
+  out: resample + base64     2.40
+  out: serialise             0.49
+total 15.4 ms CPU per s of audio; utterances (s): [7.902, 38.526, 2.174]
+  in: json + pydantic        0.74
+  in: base64 + resample      3.32
+  in: VAD                    8.36
+  out: resample + base64     2.48
+  out: serialise             0.50

@@ -119,7 +119,7 @@ services:
       SPEAKER_ID_ENABLED: ${SPEAKER_ID_ENABLED:-0}
       SPEAKER_ID_BASE_URL: ${SPEAKER_ID_BASE_URL:-http://speaker-id:9100}
       SPEAKER_ID_API_KEY: ${SPEAKER_ID_API_KEY:-}
-      SPEAKER_ID_TIMEOUT: ${SPEAKER_ID_TIMEOUT:-0.8}
+      SPEAKER_ID_TIMEOUT: ${SPEAKER_ID_TIMEOUT:-1.5}
       SPEAKER_ID_LABEL_FORMAT: ${SPEAKER_ID_LABEL_FORMAT:-[{name}] }
       # Phase 4 (Tier 2): async conference diarization, OFF the hot path. Separate
       # flag from recognition — the corrective-event contract is inert until on.
@@ -186,6 +186,8 @@ services:
       # for a torch-free run.
       EMBEDDING_MODEL: ${EMBEDDING_MODEL:-speechbrain/spkrec-ecapa-voxceleb}
       EMBEDDING_DEVICE: ${EMBEDDING_DEVICE:-cpu}
+      # CPU threads for the voice model. One per core stalls for 1-2 s on a busy host.
+      OMP_NUM_THREADS: ${SPEAKER_ID_THREADS:-4}
       STORE_BACKEND: ${STORE_BACKEND:-sqlite}
       STORE_PATH: ${STORE_PATH:-/data/speakers.db}
       # Cosine cutoff for "known" — calibrate per model+channel (docs/SPEAKER_ID.md).

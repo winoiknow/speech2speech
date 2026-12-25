@@ -1,0 +1,4 @@
+in  24k→16k, 20 ms chunks: SNR vs continuous resample: before 39.8 dB, after 77.9 dB
+out 16k→24k, 32 ms chunks: SNR vs continuous resample: before 37.4 dB, after 78.2 dB
+silero 16000 Hz: 1875 windows, max score difference 1.8e-06, speech/silence decisions changed: 0
+silero 8000 Hz: 1875 windows, max score difference 2.9e-06, speech/silence decisions changed: 0

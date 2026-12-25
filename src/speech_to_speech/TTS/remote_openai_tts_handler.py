@@ -5,21 +5,19 @@
 from __future__ import annotations
 
 import logging
-from math import gcd
 from threading import Event
 from time import perf_counter
 from typing import Iterator
 
 import httpx
-import numpy as np
 from rich.console import Console
-from scipy.signal import resample_poly
 
 from speech_to_speech.baseHandler import BaseHandler
 from speech_to_speech.debug import DEBUG_MODE
 from speech_to_speech.pipeline.cancel_scope import CancelScope
 from speech_to_speech.pipeline.handler_types import TTSIn, TTSOut
 from speech_to_speech.pipeline.messages import AUDIO_RESPONSE_DONE, EndOfResponse, TTSInput
+from speech_to_speech.TTS.pcm_stream import PCMStreamChunker
 from speech_to_speech.utils.concurrency import TTS_LIMITER
 
 logger = logging.getLogger(__name__)
@@ -39,6 +37,9 @@ class RemoteOpenAITTSHandler(BaseHandler[TTSIn, TTSOut]):
     to ``source_sample_rate``) and resampled to the 16 kHz pipeline rate only if
     they differ — the F5 /stream endpoint already emits 16 kHz, so assuming a
     different rate would decimate the audio into noise.
+
+    Audio is yielded as it arrives, so playback starts on the first bytes rather
+    than when the whole clip has been synthesised.
 
     The upstream HTTP connection is closed immediately when a barge-in is detected
     (cancel_scope.is_stale), preventing wasted bandwidth and latency.
@@ -101,8 +102,7 @@ class RemoteOpenAITTSHandler(BaseHandler[TTSIn, TTSOut]):
         }
         pipeline_start = perf_counter()
         first_chunk = True
-        body = bytearray()  # full clip; F5-TTS returns it in one shot
-        raw_total = 0  # DEBUG: total bytes read off the socket
+        raw_total = 0  # total bytes read off the socket
         src_rate = self.source_sample_rate  # overridden by the endpoint's X-Sample-Rate header if present
 
         try:
@@ -145,6 +145,7 @@ class RemoteOpenAITTSHandler(BaseHandler[TTSIn, TTSOut]):
                         src_rate,
                     )
 
+                chunker = PCMStreamChunker(src_rate, SAMPLE_RATE, CHUNK_SAMPLES)
                 for raw in response.iter_bytes():
                     raw_total += len(raw)
                     # Check cancellation before processing each received chunk
@@ -171,44 +172,23 @@ class RemoteOpenAITTSHandler(BaseHandler[TTSIn, TTSOut]):
                             )
                         first_chunk = False
 
-                    body += raw
+                    yield from chunker.feed(raw)
+
+                yield from chunker.finish()
 
                 if DEBUG_MODE:
-                    logger.info("RemoteOpenAITTS: iter_bytes loop done — %d bytes read", raw_total)
+                    logger.info(
+                        "RemoteOpenAITTS: stream done — %d bytes @ %d Hz → %d samples @ %d Hz (%.2fs audio)",
+                        raw_total,
+                        src_rate,
+                        chunker.samples_out,
+                        SAMPLE_RATE,
+                        chunker.samples_out / SAMPLE_RATE,
+                    )
 
         except httpx.HTTPError as exc:
-            logger.error("RemoteOpenAITTS request failed: %s", exc)
-            return
-
-        usable = bytes(body[: (len(body) // BYTES_PER_SAMPLE) * BYTES_PER_SAMPLE])
-        samples = np.frombuffer(usable, dtype=np.int16)
-        if samples.size == 0:
-            return
-
-        # Resample from the endpoint's actual rate to the 16 kHz pipeline rate, only if
-        # they differ. Done once over the whole clip to avoid per-chunk boundary artifacts.
-        if src_rate != SAMPLE_RATE:
-            g = gcd(SAMPLE_RATE, src_rate)
-            resampled = resample_poly(samples.astype(np.float32), SAMPLE_RATE // g, src_rate // g)
-            samples = np.clip(np.round(resampled), -32768, 32767).astype(np.int16)
-
-        if DEBUG_MODE:
-            logger.info(
-                "RemoteOpenAITTS: %d samples @ %d Hz → %d samples @ %d Hz (%.2fs audio, resample=%s)",
-                len(usable) // BYTES_PER_SAMPLE,
-                src_rate,
-                samples.size,
-                SAMPLE_RATE,
-                samples.size / SAMPLE_RATE,
-                src_rate != SAMPLE_RATE,
-            )
-
-        # Yield fixed CHUNK_SAMPLES chunks, zero-padding the last for downstream alignment.
-        for start in range(0, samples.size, CHUNK_SAMPLES):
-            chunk = samples[start : start + CHUNK_SAMPLES]
-            if chunk.size < CHUNK_SAMPLES:
-                chunk = np.pad(chunk, (0, CHUNK_SAMPLES - chunk.size))
-            yield chunk.copy()
+            # Audio already yielded stays queued; only the rest of the clip is lost.
+            logger.error("RemoteOpenAITTS request failed after %d bytes: %s", raw_total, exc)
 
     def cleanup(self) -> None:
         self._client.close()

@@ -228,6 +228,7 @@ embedding model changes.
 |---|---|---|
 | `EMBEDDING_MODEL` | `speechbrain/spkrec-ecapa-voxceleb` | embedding model id (`stub` for torch-free) |
 | `EMBEDDING_DEVICE` | `cpu` | device for the embedder |
+| `SPEAKER_ID_THREADS` | `4` | CPU threads for the models (compose passes it as `OMP_NUM_THREADS`). Keep it below the core count: one thread per core stalls for 1–2 s on a busy host |
 | `STORE_BACKEND` | `sqlite` | `sqlite` (Qdrant/Chroma later) |
 | `STORE_PATH` | `/data/speakers.db` | store location (persist via the `speaker_data` volume) |
 | `SIMILARITY_THRESHOLD` | `0.65` | cosine cutoff for "known" — **placeholder**, calibrate per model/channel |

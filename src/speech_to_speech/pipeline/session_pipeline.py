@@ -216,33 +216,24 @@ class HandlerFactory:
             )
 
     def prewarm_vad(self) -> None:
-        """Load the Silero VAD model once at startup so per-connect builds can
-        ``deepcopy`` it (~30 ms) instead of each running ``torch.hub.load`` on the
-        hot connect path (the source of the multi-second connect spike). Each
-        session gets an independent copy; Silero rebinds its RNN state per call,
-        so concurrent copies never bleed. Best-effort: on any failure the template
-        stays None and handlers fall back to loading Silero per session."""
+        """Load the Silero VAD model once at startup. Each session gets a
+        ``deepcopy``: its own state over the shared, read-only weights. Best-effort:
+        on failure the template stays None and handlers load Silero per session."""
         if self._vad_template is not None:
             return
         try:
-            import torch
+            from speech_to_speech.VAD.silero_onnx import SileroOnnxVAD
 
             t0 = time.perf_counter()
-            model, _ = torch.hub.load("snakers4/silero-vad", "silero_vad", trust_repo=True, skip_validation=True)
-            self._vad_template = model
-            logger.info(
-                "Pre-warmed Silero VAD in %.0f ms — per-session connects deepcopy it (~30 ms) "
-                "instead of loading on the connect path",
-                (time.perf_counter() - t0) * 1000,
-            )
+            self._vad_template = SileroOnnxVAD()
+            logger.info("Pre-warmed Silero VAD (ONNX) in %.0f ms", (time.perf_counter() - t0) * 1000)
         except Exception as e:
             logger.warning("VAD pre-warm failed (%s); sessions will load Silero on connect", e)
             self._vad_template = None
 
     def _new_vad_model(self) -> Any:
         """An independent Silero instance for one session: a deepcopy of the
-        pre-warmed template, or None to let the handler load its own. Each copy is
-        bleed-safe (state is rebound per call; weights are read-only)."""
+        pre-warmed template, or None to let the handler load its own."""
         if self._vad_template is None:
             return None
         try:

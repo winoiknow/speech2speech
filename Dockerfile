@@ -27,11 +27,10 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
-# Runtime system deps: libsndfile for soundfile, git for silero-vad torch.hub load
+# Runtime system deps: libsndfile for soundfile
 RUN apt-get update && apt-get install -y --no-install-recommends \
         libsndfile1 \
         libspeexdsp-dev \
-        git \
         curl \
     && rm -rf /var/lib/apt/lists/*
 
@@ -80,11 +79,6 @@ RUN pip install --no-deps -e .
 
 # ── Download NLTK punkt_tab tokenizer (needed for sentence splitting) ──
 RUN python -c "import nltk; nltk.download('punkt_tab'); nltk.download('averaged_perceptron_tagger_eng')"
-
-# ── Pre-populate the silero-vad model cache ──
-# silero-vad is fetched via torch.hub on first VAD run; cache it at build time
-# so the container starts instantly without an outbound request.
-RUN python -c "import torch; torch.hub.load('snakers4/silero-vad', 'silero_vad', trust_repo=True, skip_validation=True)"
 
 EXPOSE 8765
 

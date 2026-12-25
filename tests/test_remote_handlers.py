@@ -250,11 +250,10 @@ class TestRemoteOpenAITTSHandler:
         assert results == [AUDIO_RESPONSE_DONE]
 
     def test_cancellation_stops_stream(self):
-        """Barge-in mid-download must abort and yield NO audio.
+        """Barge-in mid-download must stop the stream.
 
-        The handler accumulates the full clip before chunking (F5-TTS returns
-        it in one shot), so a cancel during iter_bytes means nothing reaches
-        the output queue at all.
+        Audio streams out as it arrives, so chunks received before the cancel are
+        already queued (the router flushes them); nothing after it may follow.
         """
         cancel_scope = CancelScope()
         handler = _make_tts_handler(cancel_scope=cancel_scope)
@@ -280,7 +279,7 @@ class TestRemoteOpenAITTSHandler:
         with patch.object(handler._client, "stream", return_value=mock_response):
             results = list(handler.process(tts_input))
 
-        assert results == []
+        assert len(results) == 2
 
     def test_trailing_chunk_padded_to_chunk_samples(self):
         """A sub-CHUNK_SAMPLES tail must be zero-padded to exactly CHUNK_SAMPLES."""

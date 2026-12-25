@@ -4,6 +4,31 @@ All notable changes to this fork of [huggingface/speech-to-speech](https://githu
 
 ---
 
+## [0.5.0] — 2026-12-24
+
+Measurements: [`results/README.md`](results/README.md).
+
+### Changed
+
+- **TTS audio streams through.** The `openai-remote` and `elevenlabs` handlers yield
+  audio as it arrives instead of buffering the whole clip. If the connection drops
+  mid-clip, the part already received is played.
+- **Silero VAD runs on ONNX Runtime** from a model bundled in the package; `torch.hub`
+  is no longer used, and the Docker image no longer needs `git` or a VAD download.
+
+### Fixed
+
+- **Chunk-edge artifacts in client audio.** 24 kHz ↔ 16 kHz conversion was done per
+  chunk with no shared history. It is now continuous, and cheaper.
+- **Known speakers labeled `unknown`.** The speaker-id model used one thread per CPU
+  core and stalled for 1–2 s on a busy host, past the 0.8 s limit. It now uses 4
+  threads (`SPEAKER_ID_THREADS`), and `SPEAKER_ID_TIMEOUT` defaults to 1.5 s. If your
+  `.env` still sets `SPEAKER_ID_TIMEOUT=0.8`, update it.
+- **ElevenLabs on Python 3.13+.** The handler imported `audioop`, which Python 3.13
+  removed, so it could not load.
+
+---
+
 ## [0.4.1] — 2026-06-17
 
 ### Changed

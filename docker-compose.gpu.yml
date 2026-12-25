@@ -1,0 +1,15 @@
+# Runs the speaker-id voice model on an NVIDIA GPU (needs the NVIDIA Container Toolkit):
+#   docker compose -f docker-compose.yml -f docker-compose.gpu.yml \
+#     --profile speaker-id up -d --build speaker-id
+services:
+  speaker-id:
+    build:
+      args:
+        TORCH_VARIANT: ${SPEAKER_ID_TORCH:-cu130}
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]

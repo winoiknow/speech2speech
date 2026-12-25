@@ -11,7 +11,7 @@
   DELETE /v1/speakers/{id}         remove a speaker + its embeddings
 
 The embedding model + store sit behind pluggable interfaces (embedding.Embedder,
-store.SpeakerStore), so the model (ECAPA today, pyannote later) or the backend
+store.SpeakerStore), so the model (ReDimNet2 or ECAPA) or the backend
 (SQLite today, Qdrant/Chroma later) can change without touching the API.
 
 NOTE: the enrollment endpoints here are basic CRUD for testing the recognition
@@ -34,12 +34,12 @@ from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, Upload
 from fastapi.responses import FileResponse, RedirectResponse
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import auth, mailer
+from . import auth, mailer, recordings
 
 from .audio import decode_to_f32_16k
 from .decision import Verdict, decide
 from .diarization import make_diarizer
-from .embedding import make_embedder
+from .embedding import REDIMNET_B6, make_embedder, resolve_device
 from .models import (
     AddSampleResponse,
     DiarizeResponse,
@@ -61,20 +61,21 @@ from .store import SqliteNumpyStore
 logging.basicConfig(level=os.environ.get("LOG_LEVEL", "info").upper())
 logger = logging.getLogger("speaker_id")
 
-VERSION = "0.5.0-phase5b"
+VERSION = "0.6.0"
 _STATIC_DIR = os.path.join(os.path.dirname(__file__), "static")
 MIN_SAMPLE_SECONDS = float(os.environ.get("MIN_SAMPLE_SECONDS", "2.0"))
-EMBEDDING_MODEL = os.environ.get("EMBEDDING_MODEL", "speechbrain/spkrec-ecapa-voxceleb")
-EMBEDDING_SAVEDIR = os.environ.get("EMBEDDING_SAVEDIR", "/models/ecapa")
-EMBEDDING_DEVICE = os.environ.get("EMBEDDING_DEVICE", "cpu")
+EMBEDDING_MODEL = os.environ.get("EMBEDDING_MODEL") or REDIMNET_B6
+EMBEDDING_SAVEDIR = os.environ.get("EMBEDDING_SAVEDIR", "")  # empty = the model's folder in the image
+EMBEDDING_DEVICE = os.environ.get("EMBEDDING_DEVICE") or "auto"  # auto | cuda | cpu
 STORE_BACKEND = os.environ.get("STORE_BACKEND", "sqlite")
 STORE_PATH = os.environ.get("STORE_PATH", "/data/speakers.db")
-SIMILARITY_THRESHOLD = float(os.environ.get("SIMILARITY_THRESHOLD", "0.65"))
+# Unset = the model's own default, applied at startup: a cutoff only fits one model.
+SIMILARITY_THRESHOLD = float(os.environ.get("SIMILARITY_THRESHOLD") or 0)
 AMBIGUOUS_MARGIN = float(os.environ.get("AMBIGUOUS_MARGIN", "0.08"))
 # Phase 4 (Tier 2) diarization. Default "stub" = torch-free, one span per clip;
 # set to pyannote/speaker-diarization-community-1 (gated, needs HF_TOKEN) to split.
 DIARIZATION_MODEL = os.environ.get("DIARIZATION_MODEL", "stub")
-DIARIZATION_DEVICE = os.environ.get("DIARIZATION_DEVICE", EMBEDDING_DEVICE)
+DIARIZATION_DEVICE = os.environ.get("DIARIZATION_DEVICE") or "cpu"
 # cosine to group two unenrolled spans under one ephemeral per-call label.
 HF_TOKEN = os.environ.get("HF_TOKEN") or None
 # cap spans embedded per clip so a pathological diarization can't blow the budget.
@@ -98,16 +99,23 @@ def _l2(v: np.ndarray) -> np.ndarray:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    global SIMILARITY_THRESHOLD
     logger.info("speaker-id %s starting: model=%s store=%s@%s", VERSION, EMBEDDING_MODEL, STORE_BACKEND, STORE_PATH)
     embedder = make_embedder(EMBEDDING_MODEL, savedir=EMBEDDING_SAVEDIR, device=EMBEDDING_DEVICE)
     embedder.warmup()  # load weights now so the first identify isn't cold
+    SIMILARITY_THRESHOLD = SIMILARITY_THRESHOLD or embedder.default_threshold
     os.makedirs(os.path.dirname(STORE_PATH) or ".", exist_ok=True)
     store = SqliteNumpyStore(STORE_PATH, dim=embedder.dim, embedding_model=embedder.model_id)
-    diarizer = make_diarizer(DIARIZATION_MODEL, device=DIARIZATION_DEVICE, hf_token=HF_TOKEN)
+    diarizer = make_diarizer(DIARIZATION_MODEL, device=resolve_device(DIARIZATION_DEVICE), hf_token=HF_TOKEN)
     diarizer.warmup()  # no-op for the stub; loads pyannote weights when selected
     _state["embedder"], _state["store"], _state["diarizer"] = embedder, store, diarizer
-    logger.info("ready: dim=%d, %d enrolled speakers, diarizer=%s",
-                embedder.dim, store.count(), diarizer.model_id)
+    logger.info("ready: device=%s dim=%d cutoff=%.2f, %d enrolled speakers, diarizer=%s",
+                embedder.device, embedder.dim, SIMILARITY_THRESHOLD, store.count(), diarizer.model_id)
+    stale = [s.name or s.speaker_id for s in store.list_speakers() if s.samples == 0]
+    if stale:
+        logger.warning("no usable samples for the current model, enroll again: %s", ", ".join(stale))
+    if recordings.SAVE_AUDIO_DIR:
+        logger.warning("SAVE_AUDIO_DIR is set: voice recordings are being kept in %s", recordings.SAVE_AUDIO_DIR)
     auth.log_startup_state()  # warn loudly if the admin gate is open
     yield
     _state.clear()
@@ -129,6 +137,7 @@ def healthz() -> HealthResponse:
         status="ok" if store and embedder else "degraded",
         version=VERSION,
         embedding_model=embedder.model_id if embedder else EMBEDDING_MODEL,
+        embedding_device=embedder.device if embedder else "",
         store_backend=STORE_BACKEND,
         speakers=store.count() if store else 0,
         diarization_model=_state["diarizer"].model_id if _state.get("diarizer") else DIARIZATION_MODEL,
@@ -146,11 +155,13 @@ async def identify(file: UploadFile = File(...), sample_rate: int | None = Form(
     except Exception as e:
         # Decode/embed failure must not look like a confident match.
         logger.warning("identify: decode/embed failed (%s) → unknown", e)
+        recordings.save("turn", "failed", data)
         return IdentifyResponse(decision="unknown", threshold=SIMILARITY_THRESHOLD,
                                 ambiguous_margin=AMBIGUOUS_MARGIN, embedding_model=embedder.model_id)
     v = decide(store.query(emb, top_k=5), SIMILARITY_THRESHOLD, AMBIGUOUS_MARGIN)
     logger.info("identify: decision=%s id=%s score=%.3f rup=%.3f speech=%.1fs",
                 v.decision, v.speaker_id, v.score, v.runner_up_score, len(speech) / SR)
+    recordings.save("turn", f"{v.decision}-{v.name or 'none'}-{v.score:.2f}", data)
     return IdentifyResponse(
         decision=v.decision, speaker_id=v.speaker_id, name=v.name,
         score=round(v.score, 4), runner_up_score=round(v.runner_up_score, 4),
@@ -274,6 +285,7 @@ async def add_sample(speaker_id: str, file: UploadFile = File(...),
     except Exception as e:
         raise HTTPException(status_code=400, detail=f"embed failed: {e}")
     sample_id = store.add_embedding(speaker_id, emb, sample_source=file.filename or "")
+    recordings.save("enroll", speaker_id, data)
     total = next((s.samples for s in store.list_speakers() if s.speaker_id == speaker_id), 0)
     logger.info("add_sample: speaker=%s accepted %.1fs (rms=%.3f) → %d samples", speaker_id, q.duration_s, q.rms, total)
     return AddSampleResponse(speaker_id=speaker_id, sample_id=sample_id, samples=total, duration_s=round(q.duration_s, 2))
@@ -427,6 +439,7 @@ async def invite_add_sample(token: str, file: UploadFile = File(...)) -> AddSamp
         raise HTTPException(status_code=400, detail=f"embed failed: {e}")
     sample_id = store.add_embedding(inv.speaker_id, emb, sample_source=f"invite:{inv.id}")
     store.touch_invite(inv.id)
+    recordings.save("enroll", inv.speaker_id, data)
     total = next((s.samples for s in store.list_speakers() if s.speaker_id == inv.speaker_id), 0)
     logger.info("invite %s: speaker=%s accepted %.1fs → %d samples", inv.id, inv.speaker_id, q.duration_s, total)
     return AddSampleResponse(speaker_id=inv.speaker_id, sample_id=sample_id, samples=total,

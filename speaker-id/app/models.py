@@ -75,6 +75,7 @@ class HealthResponse(BaseModel):
     status: Literal["ok", "degraded"] = "ok"
     version: str
     embedding_model: str
+    embedding_device: str = ""  # where the voice model runs now: "cuda" or "cpu"
     store_backend: str
     speakers: int = 0  # enrolled speaker count (0 until the store lands)
     diarization_model: str = "stub"  # Phase 4: which diarizer is loaded

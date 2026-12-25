@@ -14,7 +14,7 @@ service changes.
 ## Run it (with s2s, same compose)
 
 The service is **opt-in** via a compose profile so the default `docker compose up`
-stays fast (the torch + ECAPA build is heavy and only runs when you ask for it):
+stays fast (the torch build is heavy and only runs when you ask for it):
 
 ```bash
 # from the repo root — builds and starts BOTH s2s-app and speaker-id
@@ -23,6 +23,16 @@ docker compose --profile speaker-id up --build
 # torch-free smoke run (no embedding model):
 EMBEDDING_MODEL=stub docker compose --profile speaker-id up --build
 ```
+
+**With an NVIDIA GPU** (and the NVIDIA Container Toolkit), add the GPU file. The image is
+several GB larger. A 3-second turn takes about 25 ms instead of about 300 ms:
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.gpu.yml --profile speaker-id up -d --build
+```
+
+`GET /healthz` shows where the model runs as `embedding_device`. If the GPU is missing or
+fails, the same model continues on the CPU, so enrolled voices keep working.
 
 Then turn on the s2s → speaker-id wiring (see the `SPEAKER_ID_*` block in
 `docker-compose.yml` / `.env.sample`): set `SPEAKER_ID_ENABLED=1`. Inside the
@@ -36,7 +46,7 @@ Container names are fixed in the compose: **`s2s-app`** and **`speaker-id`**
 
 ## Endpoints
 
-Recognition core is **SpeechBrain ECAPA-TDNN** (192-d), a `SqliteNumpyStore`
+Recognition core is **ReDimNet2-B6** (192-d; ECAPA-TDNN is still selectable), a `SqliteNumpyStore`
 (cosine, `known/unknown/ambiguous`), a browser **enrollment UI** at `/enroll`, and
 **multi-speaker diarization** at `/v1/diarize` (**pyannote community-1**, opt-in).
 All behind pluggable interfaces (`embedding.Embedder`, `store.SpeakerStore`,
@@ -67,7 +77,7 @@ uploads 16-bit WAV; the server resamples to 16 kHz.
 
 ```bash
 curl -s localhost:9100/healthz
-# {"status":"ok","version":"...","embedding_model":"speechbrain/spkrec-ecapa-voxceleb",...,"speakers":0}
+# {"status":"ok","version":"...","embedding_model":"redimnet2-b6-vb2+vox2+cnc2_v0-ptn","embedding_device":"cuda",...,"speakers":0}
 
 # 1) create a speaker
 SID=$(curl -s -X POST localhost:9100/v1/speakers -H 'content-type: application/json' \
@@ -204,36 +214,39 @@ diarization is gated separately by `SPEAKER_DIARIZE_ENABLED` (off the hot path).
 
 ## Threshold calibration (before production)
 
-`SIMILARITY_THRESHOLD=0.65` is a **placeholder**. The right cutoff is model- and
-channel-specific — calibrate on enrolled-vs-impostor clips recorded on the target
-channel (telephony 8 kHz ≠ wideband) and pick from the FAR/FRR trade-off (admin
-recognition favors low false-accept). Live conversational turns are short (1–3 s),
-so genuine `/v1/identify` scores run lower than clean enrollment clips; measure on
-your channel and set the cutoff just under your genuine scores:
+Leave `SIMILARITY_THRESHOLD` empty to use the model's own cutoff: 0.51 for ReDimNet2-B6,
+0.45 for ECAPA. A cutoff only fits one model. The B6 value comes from a simulation with
+audiobook voices and added noise (about 0.1% of strangers matched), so check it on your own
+microphone or phone line. Scores of real turns are in the log; set the cutoff just under
+your genuine ones, and well above any stranger's:
 
 ```bash
 docker compose logs speaker-id | grep identify   # per-turn score
 docker compose logs speaker-id | grep diarize    # per-speaker aggregate score
 ```
 
-There is large headroom in practice — an enrolled voice ~0.73, an unenrolled voice
-~0.40, an impostor ~0.17 — so values near 0.5 still sit far above any non-match.
-Diarization aggregates a speaker's segments before deciding, so its scores run
-higher/steadier than the single-short-turn identify path. Re-calibrate if the
-embedding model changes.
+### Saving audio for a test
+
+The service normally keeps voiceprints only. Set `SAVE_AUDIO_DIR=/data/recordings` to also
+keep each turn and enrollment clip as received, so models can be compared on real audio.
+Turn file names include the decision and score. These are recordings of people's voices:
+get their consent first, then unset it and delete the folder when you are done.
 
 ## Configuration
 
 | Env | Default | Meaning |
 |---|---|---|
-| `EMBEDDING_MODEL` | `speechbrain/spkrec-ecapa-voxceleb` | embedding model id (`stub` for torch-free) |
-| `EMBEDDING_DEVICE` | `cpu` | device for the embedder |
+| `EMBEDDING_MODEL` | `redimnet2-b6-vb2+vox2+cnc2_v0-ptn` | voice model; also `speechbrain/spkrec-ecapa-voxceleb` or `stub`. **Changing it means enrolling everyone again** |
+| `EMBEDDING_DEVICE` | `auto` | `auto` (GPU if available), `cuda` or `cpu` |
+| `SPEAKER_ID_TORCH` | `cpu` | **build arg** — PyTorch build; `docker-compose.gpu.yml` makes it `cu130` |
 | `SPEAKER_ID_THREADS` | `4` | CPU threads for the models (compose passes it as `OMP_NUM_THREADS`). Keep it below the core count: one thread per core stalls for 1–2 s on a busy host |
 | `STORE_BACKEND` | `sqlite` | `sqlite` (Qdrant/Chroma later) |
 | `STORE_PATH` | `/data/speakers.db` | store location (persist via the `speaker_data` volume) |
-| `SIMILARITY_THRESHOLD` | `0.65` | cosine cutoff for "known" — **placeholder**, calibrate per model/channel |
+| `SIMILARITY_THRESHOLD` | *(model default)* | cosine cutoff for "known"; B6 0.51, ECAPA 0.45 |
 | `AMBIGUOUS_MARGIN` | `0.08` | top-1 minus top-2 below this → `ambiguous` (only bites with multiple enrolled) |
 | `MIN_SAMPLE_SECONDS` | `2.0` | reject enrollment clips with less speech than this (after trim) |
+| `SAVE_AUDIO_DIR` | *(off)* | folder to keep received audio in, for testing only |
+| `SAVE_AUDIO_MAX_FILES` | `500` | oldest recordings are deleted beyond this |
 | `INSTALL_PYANNOTE` | `0` | **build arg** — `1` bakes pyannote.audio + ffmpeg into the image |
 | `DIARIZATION_MODEL` | `stub` | `stub` (torch-free) or `pyannote/speaker-diarization-community-1` |
 | `DIARIZATION_DEVICE` | `cpu` | device for the diarizer |

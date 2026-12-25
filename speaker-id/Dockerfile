@@ -1,11 +1,11 @@
 # Copyright 2026 winoiknow (Eric Alborn, Anteon Group)
-# speaker-id service — Phase 1 (ECAPA recognition core, CPU-only).
+# speaker-id service. CPU build by default; docker-compose.gpu.yml makes a CUDA build.
 FROM python:3.11-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1 \
-    EMBEDDING_SAVEDIR=/models/ecapa \
+    PYTHONPATH=/opt/redimnet2 \
     OMP_NUM_THREADS=4
 
 WORKDIR /code
@@ -14,8 +14,10 @@ WORKDIR /code
 RUN apt-get update && apt-get install -y --no-install-recommends libsndfile1 \
     && rm -rf /var/lib/apt/lists/*
 
-# CPU-only torch first so speechbrain doesn't pull the CUDA wheel (~2GB).
-RUN pip install --index-url https://download.pytorch.org/whl/cpu torch torchaudio
+# torch first, so speechbrain doesn't pick a build. TORCH_VARIANT is the PyTorch wheel
+# index: cpu, or a CUDA one such as cu130 (several GB larger).
+ARG TORCH_VARIANT=cpu
+RUN pip install --index-url https://download.pytorch.org/whl/${TORCH_VARIANT} torch torchaudio
 
 COPY requirements.txt .
 RUN pip install -r requirements.txt
@@ -38,8 +40,9 @@ RUN if [ "$INSTALL_PYANNOTE" = "1" ]; then \
         && pip install -r requirements-diarize.txt; \
     fi
 
-# Bake the ECAPA weights into the image so the container starts offline and the
-# first identify isn't a cold download.
+# Bake the voice models into the image so the container starts offline.
+COPY fetch_redimnet2.py .
+RUN python fetch_redimnet2.py
 RUN python -c "from speechbrain.inference.speaker import EncoderClassifier; \
 EncoderClassifier.from_hparams(source='speechbrain/spkrec-ecapa-voxceleb', savedir='/models/ecapa')"
 

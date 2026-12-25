@@ -268,8 +268,11 @@ class SqliteNumpyStore:
     def list_speakers(self) -> list[SpeakerMeta]:
         rows = self._conn.execute(
             "SELECT s.speaker_id, s.name, s.language, s.created,"
-            " (SELECT COUNT(*) FROM embeddings e WHERE e.speaker_id=s.speaker_id) "
-            "FROM speakers s ORDER BY s.created"
+            # Only samples the current model can match; others need re-enrollment.
+            " (SELECT COUNT(*) FROM embeddings e WHERE e.speaker_id=s.speaker_id"
+            " AND e.embedding_model=? AND e.dim=?) "
+            "FROM speakers s ORDER BY s.created",
+            (self.embedding_model, self.dim),
         ).fetchall()
         return [SpeakerMeta(speaker_id=r[0], name=r[1], language=r[2], created=r[3], samples=r[4]) for r in rows]
 

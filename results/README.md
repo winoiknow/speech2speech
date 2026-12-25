@@ -1,6 +1,6 @@
 # TTS streaming, ONNX Silero and streaming resampler: results
 
-Branch `perf/tts-streaming-onnx-vad`, compared with `main` at `4e5de4d`. Measured 2026-12-24.
+Branch `performance-gain`, compared with `main` at `4e5de4d`. Measured 2026-12-24.
 
 | | Before | After |
 |---|---|---|

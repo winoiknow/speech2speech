@@ -4,7 +4,7 @@ All notable changes to this fork of [huggingface/speech-to-speech](https://githu
 
 ---
 
-## [Unreleased]
+## [0.5.0] — 2026-12-24
 
 Measurements: [`results/README.md`](results/README.md).
 
